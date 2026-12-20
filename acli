@@ -1,7 +1,15 @@
 #!/system/bin/sh
-su -c '
-env -i \
-HOME=/root \
-TERM=xterm-256color \
-chroot /data/local/androcli /system/bin/sh
-'
+set -eu
+
+for launcher in /data/local/bin/startacli /usr/local/bin/startacli; do
+    if [ -x "$launcher" ]; then
+        exec "$launcher" "$@"
+    fi
+done
+
+if command -v startacli >/dev/null 2>&1; then
+    exec startacli "$@"
+fi
+
+echo "androidcli is not installed. Run aclistrap.sh first." >&2
+exit 1

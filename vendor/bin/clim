@@ -1,88 +1,165 @@
 #!/system/bin/sh
+set -eu
 
-ROOT="/data/local/androcli"
-DB="$ROOT/var/lib/clim"
+DB="${CLIM_DB:-/var/lib/clim}"
+TMPBASE="${TMPDIR:-/tmp}"
+FORCE=0
 
-mkdir -p "$DB"
+usage() {
+    cat <<'EOF'
+Usage: clim <command> [arguments]
 
-usage()
-{
-    echo "clim install <package>"
-    echo "clim remove <name>"
-    echo "clim list"
-    echo "clim info <name>"
+Commands:
+  install [--force] <package.tar>   Install a package archive
+  remove <name>                     Remove an installed package
+  list                              List installed packages
+  info <name>                       Show package metadata
+  help                              Show this help
+EOF
 }
 
+die() {
+    echo "clim: $1" >&2
+    exit 1
+}
 
-install()
-{
+prop_get() {
+    file="$1"
+    key="$2"
+    [ -f "$file" ] || return 0
+    while IFS= read -r line || [ -n "$line" ]; do
+        line=$(printf '%s' "$line" | tr -d '\r')
+        case "$line" in
+            ''|'#'*) continue ;;
+        esac
+        case "$line" in
+            "$key"=*)
+                printf '%s' "${line#*=}"
+                return 0
+                ;;
+        esac
+    done < "$file"
+}
+
+validate_name() {
+    name="$1"
+    case "$name" in
+        ''|.*|*/*|*..*|*[!A-Za-z0-9._+-]*)
+            die "Invalid package name: '$name'"
+            ;;
+    esac
+}
+
+ensure_db() {
+    mkdir -p "$DB" || die "Cannot create package database at $DB"
+}
+
+cmd_install() {
+    [ $# -ge 1 ] || die "Usage: clim install [--force] <package.tar>"
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --force) FORCE=1; shift ;;
+            -*) die "Unknown option: $1" ;;
+            *) break ;;
+        esac
+    done
+    [ $# -eq 1 ] || die "Usage: clim install [--force] <package.tar>"
     PKG="$1"
+    [ -f "$PKG" ] || die "Package not found: $PKG"
 
-    mkdir -p /tmp/clim
+    ensure_db
+    mkdir -p "$TMPBASE" || die "Cannot create temp directory $TMPBASE"
+    WORK=$(mktemp -d "$TMPBASE/clim.XXXXXX") || die "mktemp failed"
+    trap 'rm -rf "$WORK"' EXIT INT TERM
 
-    tar -xf "$PKG" -C /tmp/clim
+    if tar -tf "$PKG" > "$WORK/.contents" 2>/dev/null; then
+        while IFS= read -r entry || [ -n "$entry" ]; do
+            case "$entry" in
+                /*|..|../*|*/..|*/../*)
+                    die "Unsafe path in package: $entry"
+                    ;;
+            esac
+        done < "$WORK/.contents"
+        rm -f "$WORK/.contents"
+    else
+        die "Invalid package archive: $PKG"
+    fi
 
-    NAME=$(grep name /tmp/clim/package.prop | cut -d= -f2)
+    mkdir -p "$WORK/pkg"
+    tar -xf "$PKG" -C "$WORK/pkg" || die "Failed to extract package"
 
-    echo "Installing $NAME"
+    [ -f "$WORK/pkg/package.prop" ] || die "Package is missing package.prop"
+    NAME=$(prop_get "$WORK/pkg/package.prop" name)
+    VERSION=$(prop_get "$WORK/pkg/package.prop" version)
+    [ -n "$NAME" ] || die "package.prop is missing 'name'"
+    validate_name "$NAME"
+    [ -n "$VERSION" ] || VERSION="0"
+    [ -f "$WORK/pkg/install.sh" ] || die "Package is missing install.sh"
 
-    sh /tmp/clim/install.sh
+    if [ -d "$DB/$NAME" ] && [ "$FORCE" -ne 1 ]; then
+        die "Package '$NAME' is already installed. Use --force to reinstall."
+    fi
+    if [ "$FORCE" -eq 1 ] && [ -d "$DB/$NAME" ]; then
+        rm -rf "${DB:?}/${NAME:?}"
+    fi
 
-    mkdir -p "$DB/$NAME"
+    echo "Installing $NAME ($VERSION)"
+    (cd "$WORK/pkg" && sh ./install.sh) || die "install.sh failed for $NAME"
 
-    cp /tmp/clim/package.prop "$DB/$NAME/"
+    mkdir -p "$DB/$NAME" || die "Cannot create package directory"
+    cp "$WORK/pkg/package.prop" "$DB/$NAME/package.prop" || die "Failed to store package.prop"
+    cp "$WORK/pkg/install.sh" "$DB/$NAME/install.sh" || die "Failed to store install.sh"
+    if [ -f "$WORK/pkg/remove.sh" ]; then
+        cp "$WORK/pkg/remove.sh" "$DB/$NAME/remove.sh" || die "Failed to store remove.sh"
+    fi
+
+    echo "Installed $NAME ($VERSION)"
 }
 
-
-remove()
-{
+cmd_remove() {
+    [ $# -eq 1 ] || die "Usage: clim remove <name>"
     NAME="$1"
-
-    if [ ! -d "$DB/$NAME" ]; then
-        echo "Package not installed"
-        exit 1
-    fi
+    validate_name "$NAME"
+    [ -d "$DB/$NAME" ] || die "Package not installed: $NAME"
 
     if [ -f "$DB/$NAME/remove.sh" ]; then
-        sh "$DB/$NAME/remove.sh"
+        (cd "$DB/$NAME" && sh ./remove.sh) || die "remove.sh failed for $NAME"
     fi
-
-    rm -rf "$DB/$NAME"
+    rm -rf "${DB:?}/${NAME:?}"
+    echo "Removed $NAME"
 }
 
-
-list()
-{
-    ls "$DB"
+cmd_list() {
+    ensure_db
+    found=0
+    for dir in "$DB"/*; do
+        [ -d "$dir" ] || continue
+        name=$(basename "$dir")
+        version=$(prop_get "$dir/package.prop" version)
+        [ -n "$version" ] || version="0"
+        printf '%s %s\n' "$name" "$version"
+        found=1
+    done
+    [ "$found" -eq 1 ] || true
 }
 
-
-info()
-{
-    cat "$DB/$1/package.prop"
+cmd_info() {
+    [ $# -eq 1 ] || die "Usage: clim info <name>"
+    NAME="$1"
+    validate_name "$NAME"
+    [ -f "$DB/$NAME/package.prop" ] || die "Package not installed: $NAME"
+    cat "$DB/$NAME/package.prop"
 }
 
+[ $# -ge 1 ] || { usage; exit 1; }
+CMD="$1"
+shift
 
-case "$1" in
-
-install)
-    install "$2"
-;;
-
-remove)
-    remove "$2"
-;;
-
-list)
-    list
-;;
-
-info)
-    info "$2"
-;;
-
-*)
-    usage
-;;
-
+case "$CMD" in
+    install) cmd_install "$@" ;;
+    remove) cmd_remove "$@" ;;
+    list) cmd_list "$@" ;;
+    info) cmd_info "$@" ;;
+    help|--help|-h) usage ;;
+    *) usage; exit 1 ;;
 esac
