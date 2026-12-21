@@ -2,11 +2,12 @@
 # made by bangkkuser
 
 ro.vendor.product.model=generic_cli
-ro.vendor.product.build.fingerprint=generic_cli/generic/cligen/CUMN.261605.000/m4a7p:eng/test-keys
-ro.vendor.cli.home=/root
+ro.vendor.product.build.fingerprint=generic_cli/generic/cligen/LC1A.261221.000/m4a7p:eng/test-keys
+ro.vendor.cli.home=/android
+ro.vendor.cli.user=androidcli
 ro.vendor.build.version.sdk=@SDK@
 ro.vendor.build.version.release=1.5-acli
-ro.vendor.build.id=CUMN.261605.000
+ro.vendor.build.id=LC1A.261221.000
 ro.vendor.build.type=eng
 ro.vendor.build.tags=test-keys
 ro.vendor.github=rebangkkuser/androcli

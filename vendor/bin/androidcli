@@ -1,0 +1,68 @@
+#!/bin/sh
+set -eu
+
+VERSION="0.2.0"
+
+usage() {
+    cat <<'EOF'
+Usage: androidcli <command>
+
+Commands:
+  stop      Unmount filesystems and exit the chroot
+  unmount   Unmount /proc, /sys and /dev
+  status    Show AndroidCLI status
+  version   Show AndroidCLI version
+  help      Show this help
+EOF
+}
+
+unmount_all() {
+    for m in /dev/pts /dev/shm /dev/mqueue /proc /sys /dev; do
+        umount "$m" 2>/dev/null || umount -l "$m" 2>/dev/null || true
+    done
+}
+
+stop_chroot() {
+    pid=""
+    if [ -f /tmp/.acli-session.pid ]; then
+        IFS= read -r pid < /tmp/.acli-session.pid || true
+    fi
+    unmount_all
+    if [ -n "$pid" ] && [ "$pid" != "$$" ]; then
+        kill -TERM "$pid" 2>/dev/null || true
+        kill -KILL "$pid" 2>/dev/null || true
+    elif [ -n "${PPID:-}" ] && [ "$PPID" != "0" ] && [ "$PPID" != "$$" ]; then
+        kill -TERM "$PPID" 2>/dev/null || true
+        kill -KILL "$PPID" 2>/dev/null || true
+    fi
+    exit 0
+}
+
+show_status() {
+    echo "AndroidCLI $VERSION"
+    echo "user: ${USER:-androidcli}"
+    echo "home: ${HOME:-/android}"
+    if [ -r /system/build.prop ]; then
+        while IFS='=' read -r key val || [ -n "$key" ]; do
+            case "$key" in
+                ro.build.version.sdk) echo "sdk: $val" ;;
+            esac
+        done < /system/build.prop || true
+    fi
+}
+
+[ $# -ge 1 ] || { usage; exit 1; }
+CMD="$1"
+shift
+
+case "$CMD" in
+    stop) stop_chroot ;;
+    unmount)
+        unmount_all
+        echo "Unmounted filesystems"
+        ;;
+    status) show_status ;;
+    version|--version|-v) echo "AndroidCLI $VERSION" ;;
+    help|--help|-h) usage ;;
+    *) usage; exit 1 ;;
+esac

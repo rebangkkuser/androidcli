@@ -1,0 +1,4 @@
+#!/bin/sh
+cd /android 2>/dev/null || cd /
+echo "$$" > /tmp/.acli-session.pid 2>/dev/null || true
+exec /system/bin/sh
