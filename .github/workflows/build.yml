@@ -1,0 +1,39 @@
+# Workflow may not work.
+name: AndroidCLI ARM64
+
+on:
+  workflow_dispatch:
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Start Android Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          script: |
+            set -e
+
+            echo "Checking Android..."
+            adb shell getprop ro.build.version.sdk
+            adb shell getprop ro.product.cpu.abi
+            adb shell uname -r
+
+            echo "Checking root..."
+            adb shell su -c id
+
+            echo "Downloading aclistrap..."
+            adb shell su -c \
+              "curl -fL https://raw.githubusercontent.com/rebangkkuser/androidcli/main/aclistrap.sh -o /data/local/tmp/aclistrap.sh"
+
+            echo "Executing aclistrap..."
+            adb shell su -c \
+              "sh /data/local/tmp/aclistrap.sh --mode android"
+
